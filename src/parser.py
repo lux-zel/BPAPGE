@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
+from Bio.Align import PairwiseAligner
 import requests
 
 
 KEGG_BASE = "https://rest.kegg.jp"
+KEGG_ORGANISM_CODES = {"8469": "cmy"}
+KEGG_SEQUENCE_MIN_COVERAGE = 0.85
+KEGG_SEQUENCE_MIN_IDENTITY = 0.95
 
 DATA_DIR = Path("data")
 
@@ -45,6 +51,79 @@ def kegg_link_pathways(kegg_gene_id):
             pid = parts[1].replace("path:", "")
             pathway_ids.append(pid)
     return pathway_ids
+
+
+def _kegg_genes_by_sequence(hit):
+    """Zoek een KEGG-gen op naam en bevestig het met de eiwitsequentie."""
+    organism = KEGG_ORGANISM_CODES.get(str(hit.get("organism_id")))
+    protein_name = hit.get("protein_name")
+    sequence = hit.get("sequence")
+    if not organism or not protein_name or not sequence:
+        return []
+
+    query = re.sub(r"[^A-Za-z0-9 _-]", " ", protein_name).strip()
+    if not query:
+        return []
+    url = f"{KEGG_BASE}/find/{organism}/{quote(query, safe='-_')}"
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    time.sleep(0.2)
+    gene_ids = [
+        line.split("\t", 1)[0]
+        for line in response.text.splitlines()
+        if "\t" in line
+    ]
+
+    matching_gene_ids = []
+    for gene_id in gene_ids:
+        response = requests.get(
+            f"{KEGG_BASE}/get/{gene_id}/aaseq",
+            timeout=30,
+        )
+        response.raise_for_status()
+        kegg_sequence = "".join(
+            line.strip()
+            for line in response.text.splitlines()
+            if line and not line.startswith(">")
+        )
+        if _sequences_match(sequence, kegg_sequence):
+            matching_gene_ids.append(gene_id)
+        time.sleep(0.2)
+
+    return matching_gene_ids if len(matching_gene_ids) == 1 else []
+
+
+def _sequences_match(sequence, kegg_sequence):
+    """Require a strong, near-full-length sequence match to a KEGG protein."""
+    if not sequence or not kegg_sequence:
+        return False
+
+    aligner = PairwiseAligner()
+    aligner.mode = "local"
+    aligner.match_score = 2
+    aligner.mismatch_score = -1
+    aligner.open_gap_score = -5
+    aligner.extend_gap_score = -0.5
+    alignment = aligner.align(sequence, kegg_sequence)[0]
+    query_blocks, target_blocks = alignment.aligned
+    aligned_length = sum(end - start for start, end in query_blocks)
+    if not aligned_length:
+        return False
+
+    identical = sum(
+        sequence[query_start + offset] == kegg_sequence[target_start + offset]
+        for (query_start, query_end), (target_start, _) in zip(
+            query_blocks,
+            target_blocks,
+        )
+        for offset in range(query_end - query_start)
+    )
+    coverage = aligned_length / len(sequence)
+    identity = identical / aligned_length
+    return (
+        coverage >= KEGG_SEQUENCE_MIN_COVERAGE
+        and identity >= KEGG_SEQUENCE_MIN_IDENTITY
+    )
 
 
 def kegg_get_pathway_info(pathway_id):
@@ -223,6 +302,8 @@ def enrich_hits(hits, gn_lookup=None):
 
         if acc not in kegg_cache:
             kegg_gene_ids = kegg_conv_uniprot(acc)
+            if not kegg_gene_ids:
+                kegg_gene_ids = _kegg_genes_by_sequence(hit)
             pathways = {}
             for gene_id in kegg_gene_ids:
                 for pid in kegg_link_pathways(gene_id):

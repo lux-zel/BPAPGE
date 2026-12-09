@@ -1,22 +1,11 @@
 def database_vullen(conn, hits, isoforms=()):
     """Sla verrijkte BLAST-hits en FASTA-isoformen op in de database."""
-    beste_hits = {}
-    for hit in hits:
-        accession = hit["accession"]
-        huidige_hit = beste_hits.get(accession)
-        huidige_score = huidige_hit.get("bitscore") if huidige_hit else None
-        hit_score = hit.get("bitscore")
-        if huidige_hit is None or (
-            hit_score is not None
-            and (huidige_score is None or hit_score > huidige_score)
-        ):
-            beste_hits[accession] = hit
-
     with conn:
         with conn.cursor() as cur:
-            for hit in beste_hits.values():
+            for hit in hits:
                 gen_id = _gen_toevoegen(cur, hit)
                 eiwit_id = _eiwit_toevoegen(cur, hit, gen_id)
+                _blast_result_toevoegen(cur, hit, eiwit_id)
                 _functie_toevoegen(cur, hit, eiwit_id)
                 _pathway_toevoegen(cur, hit, eiwit_id)
 
@@ -46,32 +35,41 @@ def _gen_toevoegen(cur, hit):
 
 
 def _eiwit_toevoegen(cur, hit, gen_id):
-    """Voeg een eiwit en de BLAST-HSP toe en geef het database-ID terug."""
+    """Voeg een eiwit toe en geef het accession-ID terug."""
     cur.execute(
         """INSERT INTO Eiwit (
-               Eiwit_ID, Query_ID, Gen_ID, Naam,
-               Aminozuursequentie,
-               Evalue, Bit_score, Gaps,
-               Query_start, Query_eind,
-               Onderwerp_start, Onderwerp_eind
-           ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-           RETURNING ID""",
+               Eiwit_ID, Gen_ID, Naam, Aminozuursequentie
+           ) VALUES (%s,%s,%s,%s)
+           ON CONFLICT (Eiwit_ID) DO NOTHING""",
         (
                hit["accession"],
-               hit.get("query_id"),
                gen_id,
                hit.get("protein_name"),
                hit.get("sequence"),
-               hit.get("evalue"),
-               hit.get("bitscore"),
-               hit.get("gaps"),
-               hit.get("query_start"),
-               hit.get("query_end"),
-               hit.get("subject_start"),
-               hit.get("subject_end"),
            ),
     )
-    return cur.fetchone()[0]
+    return hit["accession"]
+
+
+def _blast_result_toevoegen(cur, hit, eiwit_id):
+    """Voeg een BLAST-resultaat toe en koppel het aan het eiwit."""
+    cur.execute(
+        """INSERT INTO BLAST_Result (
+               Eiwit_ID, Query_ID, Evalue, Bit_score, Gaps,
+               Query_start, Query_eind, Onderwerp_start, Onderwerp_eind
+           ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            eiwit_id,
+            hit.get("query_id"),
+            hit.get("evalue"),
+            hit.get("bitscore"),
+            hit.get("gaps"),
+            hit.get("query_start"),
+            hit.get("query_end"),
+            hit.get("subject_start"),
+            hit.get("subject_end"),
+        ),
+    )
 
 
 def _isomeer_toevoegen(cur, isoform, gen_id):

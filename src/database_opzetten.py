@@ -9,6 +9,7 @@ def database_opzetten(conn):
                 pathway_aanmaken(),
                 isomeer_aanmaken(),
                 eiwit_aanmaken(),
+                blast_result_aanmaken(),
                 eiwit_functie_aanmaken(),
                 eiwit_pathway_aanmaken(),
             ):
@@ -18,7 +19,7 @@ def database_opzetten(conn):
 def tabellen_verwijderen(cursor):
     """Verwijder alle applicatietabellen en bijbehorende beperkingen."""
     for tabel in (
-        "Eiwit_Functie", "Eiwit_Pathway", "Isomeer",
+        "Eiwit_Functie", "Eiwit_Pathway", "BLAST_Result", "Isomeer",
         "Eiwit", "Functie", "Pathway", "Gen",
     ):
         cursor.execute(f"DROP TABLE IF EXISTS {tabel} CASCADE")
@@ -61,12 +62,20 @@ def isomeer_aanmaken():
 def eiwit_aanmaken():
     """Geef de SQL-opdracht voor de eiwittabel terug."""
     return """CREATE TABLE Eiwit (
-        ID SERIAL PRIMARY KEY,
-        Eiwit_ID VARCHAR(50) UNIQUE,
-        Query_ID TEXT,
+        Eiwit_ID VARCHAR(50) PRIMARY KEY,
         Gen_ID VARCHAR(50),
         Naam TEXT,
         Aminozuursequentie TEXT,
+        FOREIGN KEY (Gen_ID) REFERENCES Gen(Gen_ID)
+    )"""
+
+
+def blast_result_aanmaken():
+    """Geef de SQL-opdracht voor de BLAST-resultatentabel terug."""
+    return """CREATE TABLE BLAST_Result (
+        BLAST_ID SERIAL PRIMARY KEY,
+        Eiwit_ID VARCHAR(50) NOT NULL,
+        Query_ID TEXT,
         Evalue DOUBLE PRECISION,
         Bit_score DOUBLE PRECISION,
         Gaps INT,
@@ -74,17 +83,17 @@ def eiwit_aanmaken():
         Query_eind INT,
         Onderwerp_start INT,
         Onderwerp_eind INT,
-        FOREIGN KEY (Gen_ID) REFERENCES Gen(Gen_ID)
+        FOREIGN KEY (Eiwit_ID) REFERENCES Eiwit(Eiwit_ID)
     )"""
 
 
 def eiwit_functie_aanmaken():
     """Geef de SQL-opdracht voor de eiwit-functiekoppeltabel terug."""
     return """CREATE TABLE Eiwit_Functie (
-        Eiwit_ID INT,
+        Eiwit_ID VARCHAR(50),
         Go_ID VARCHAR(50),
         PRIMARY KEY (Eiwit_ID, Go_ID),
-        FOREIGN KEY (Eiwit_ID) REFERENCES Eiwit(ID),
+        FOREIGN KEY (Eiwit_ID) REFERENCES Eiwit(Eiwit_ID),
         FOREIGN KEY (Go_ID) REFERENCES Functie(Go_ID)
     )"""
 
@@ -92,9 +101,9 @@ def eiwit_functie_aanmaken():
 def eiwit_pathway_aanmaken():
     """Geef de SQL-opdracht voor de eiwit-pathwaykoppeltabel terug."""
     return """CREATE TABLE Eiwit_Pathway (
-        Eiwit_ID INT,
+        Eiwit_ID VARCHAR(50),
         Pathway_ID VARCHAR(50),
         PRIMARY KEY (Eiwit_ID, Pathway_ID),
-        FOREIGN KEY (Eiwit_ID) REFERENCES Eiwit(ID),
+        FOREIGN KEY (Eiwit_ID) REFERENCES Eiwit(Eiwit_ID),
         FOREIGN KEY (Pathway_ID) REFERENCES Pathway(Pathway_Kegg_ID)
     )"""
